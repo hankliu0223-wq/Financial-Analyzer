@@ -9,7 +9,7 @@ interface Props {
   currency: string;
 }
 
-export default function CashFlowWaterfall({ ebitda, cfo, capex, currency }: Props) {
+export default function CashFlowComparison({ ebitda, cfo, capex, currency }: Props) {
   if (ebitda === null && cfo === null) {
     return (
       <div className="h-48 flex items-center justify-center text-gray-400 text-sm">
@@ -18,14 +18,12 @@ export default function CashFlowWaterfall({ ebitda, cfo, capex, currency }: Prop
     );
   }
 
-  const fcff = cfo !== null && capex !== null ? cfo - capex : null;
-
+  const fcf = cfo !== null && capex !== null ? cfo - capex : null;
   const data = [
     { name: 'EBITDA', value: ebitda, fill: '#3b82f6' },
     { name: '營業現金流 (CFO)', value: cfo, fill: '#8b5cf6' },
-    { name: '自由現金流 (FCF)', value: fcff, fill: fcff !== null && fcff >= 0 ? '#10b981' : '#ef4444' },
+    { name: '自由現金流 (FCF)', value: fcf, fill: fcf !== null && fcf >= 0 ? '#10b981' : '#ef4444' },
   ].filter(d => d.value !== null);
-
   const minVal = Math.min(...data.map(d => d.value as number), 0);
   const maxVal = Math.max(...data.map(d => d.value as number), 0);
 
@@ -43,23 +41,19 @@ export default function CashFlowWaterfall({ ebitda, cfo, capex, currency }: Prop
             />
             <ReferenceLine y={0} stroke="#9ca3af" strokeWidth={1.5} />
             <Tooltip
-              formatter={(value) => [`${(value as number).toLocaleString()} ${currency.includes('百萬') ? '百萬' : ''}`, '金額']}
+              formatter={(value) => [`${(value as number).toLocaleString()} ${currency}`, '金額']}
               contentStyle={{ borderRadius: '8px', border: '1px solid #e5e7eb', fontSize: '13px' }}
             />
             <Bar dataKey="value" radius={[4, 4, 0, 0]} maxBarSize={80}>
-              {data.map((item, index) => (
-                <Cell key={index} fill={item.fill} />
-              ))}
+              {data.map((item, index) => <Cell key={index} fill={item.fill} />)}
             </Bar>
           </BarChart>
         </ResponsiveContainer>
       </div>
-
-      {/* Legend */}
       <div className="flex flex-wrap gap-3 justify-center text-xs text-gray-500">
-        <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm bg-blue-500 inline-block"></span>EBITDA（稅折前獲利）</span>
-        <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm bg-purple-500 inline-block"></span>CFO（實際收到現金）</span>
-        <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm bg-emerald-500 inline-block"></span>FCF = CFO − Capex</span>
+        <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm bg-blue-500 inline-block" />EBITDA（稅折前獲利）</span>
+        <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm bg-purple-500 inline-block" />CFO（營業現金流）</span>
+        <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm bg-emerald-500 inline-block" />FCF = CFO − Capex</span>
       </div>
     </div>
   );

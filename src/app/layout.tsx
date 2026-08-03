@@ -9,7 +9,7 @@ const geistSans = Geist({
 
 export const metadata: Metadata = {
   title: "財報深度分析 | AI 驅動的財務分析工具",
-  description: "上傳財報 PDF，AI 自動分析財務比率、紅旗警訊、投資決策建議，依照 IFRS 框架進行完整評估。",
+  description: "上傳財報 PDF，由 AI 擷取來源數字、程式依固定公式計算財務比率、風險模型與估值情境。",
 };
 
 export default function RootLayout({

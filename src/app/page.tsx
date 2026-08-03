@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { FinancialAnalysis } from '@/lib/types';
 
@@ -11,8 +11,8 @@ const MODELS = [
     tag: '推薦',
     tagStyle: 'bg-emerald-100 text-emerald-700',
     desc: '快速省費，適合一般分析',
-    inputPrice: 0.80,
-    outputPrice: 4,
+    inputPrice: 1,
+    outputPrice: 5,
   },
   {
     id: 'claude-sonnet-4-6',
@@ -29,12 +29,12 @@ const MODELS = [
     tag: '頂級',
     tagStyle: 'bg-purple-100 text-purple-700',
     desc: '最深入精確，適合重要決策',
-    inputPrice: 15,
-    outputPrice: 75,
+    inputPrice: 5,
+    outputPrice: 25,
   },
 ];
 
-// 估算費用：根據實測 9.4MB ≈ $1 (Sonnet) 推算 ~33,000 tokens/MB
+// 僅供 UI 粗估；PDF 頁面內容、圖片密度與 OCR 會使 token 數大幅變動。
 function estimateCost(fileSizeMB: number, inputPrice: number, outputPrice: number): string {
   const inputTokens = fileSizeMB * 33000;
   const outputTokens = 5000;
@@ -47,6 +47,7 @@ export default function HomePage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dropZoneRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState('claude-haiku-4-5-20251001');
@@ -55,19 +56,21 @@ export default function HomePage() {
   const [error, setError] = useState('');
   const [progress, setProgress] = useState(0);
 
-  const handleFile = (f: File) => {
+  const handleFile = useCallback((f: File) => {
     setError('');
     const isPDF = f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
     if (!isPDF) {
+      setFile(null);
       setError('僅支援 PDF 格式');
       return;
     }
     if (f.size > 15 * 1024 * 1024) {
+      setFile(null);
       setError(`檔案過大（${(f.size / 1024 / 1024).toFixed(1)}MB），請上傳 15MB 以下的 PDF`);
       return;
     }
     setFile(f);
-  };
+  }, []);
 
   // 用原生 DOM 事件取代 React synthetic event（已確認原生方式可運作）
   useEffect(() => {
@@ -75,17 +78,11 @@ export default function HomePage() {
     if (!input) return;
     const onFileChange = () => {
       const f = input.files?.[0];
-      if (f) {
-        setError('');
-        const isPDF = f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
-        if (!isPDF) { setError('僅支援 PDF 格式'); return; }
-        if (f.size > 15 * 1024 * 1024) { setError(`檔案過大（${(f.size / 1024 / 1024).toFixed(1)}MB）`); return; }
-        setFile(f);
-      }
+      if (f) handleFile(f);
     };
     input.addEventListener('change', onFileChange);
     return () => input.removeEventListener('change', onFileChange);
-  }, []);
+  }, [handleFile]);
 
   // 拖曳事件也用原生方式
   useEffect(() => {
@@ -112,8 +109,9 @@ export default function HomePage() {
       zone.removeEventListener('dragleave', onDragLeave);
       zone.removeEventListener('drop',      onDrop);
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [handleFile]);
+
+  useEffect(() => () => abortControllerRef.current?.abort(), []);
 
   const handleSubmit = async (e: React.BaseSyntheticEvent) => {
     e.preventDefault();
@@ -126,8 +124,11 @@ export default function HomePage() {
     setProgress(0);
 
     const progressInterval = setInterval(() => {
-      setProgress(p => p < 85 ? p + Math.random() * 8 : p);
+      setProgress(p => p < 85 ? Math.min(85, p + Math.random() * 8) : p);
     }, 1500);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const requestTimeout = window.setTimeout(() => controller.abort(), 115_000);
 
     try {
       const formData = new FormData();
@@ -135,7 +136,7 @@ export default function HomePage() {
       formData.append('apiKey', apiKey.trim());
       formData.append('model', model);
 
-      const response = await fetch('/api/analyze', { method: 'POST', body: formData });
+      const response = await fetch('/api/analyze', { method: 'POST', body: formData, signal: controller.signal });
 
       clearInterval(progressInterval);
 
@@ -146,7 +147,7 @@ export default function HomePage() {
         setProgress(0);
         setIsAnalyzing(false);
         if (response.status === 504 || response.status === 524) {
-          setError('請求逾時（Vercel 免費方案限制 60 秒）。請升級至 Vercel Pro，或改用 Haiku 加快速度。');
+          setError('請求逾時，請使用較小的 PDF、改用 Haiku，或稍後重試。');
         } else {
           setError(`伺服器回傳非預期格式（HTTP ${response.status}），請稍後重試`);
         }
@@ -156,25 +157,38 @@ export default function HomePage() {
       setProgress(100);
 
       if (!result.success) {
-        setError(result.error || '分析失敗，請重試');
+        const requestHint = result.requestId ? `（請求編號：${result.requestId}）` : '';
+        setError(`${result.error || '分析失敗，請重試'}${requestHint}`);
         setIsAnalyzing(false);
         setProgress(0);
         return;
       }
 
       const analysis: FinancialAnalysis = result.data;
-      sessionStorage.setItem('analysisResult', JSON.stringify(analysis));
+      try {
+        sessionStorage.setItem('analysisResult', JSON.stringify(analysis));
+      } catch {
+        setError('分析已完成，但瀏覽器無法保存結果。請確認未停用網站儲存空間後重試。');
+        setIsAnalyzing(false);
+        setProgress(0);
+        return;
+      }
       router.push('/results');
     } catch (err) {
-      clearInterval(progressInterval);
       const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('fetch') || msg.includes('network') || msg.includes('Failed')) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        setError('分析超過 115 秒已自動取消，請使用較小的 PDF 或改用 Haiku。');
+      } else if (msg.includes('fetch') || msg.includes('network') || msg.includes('Failed')) {
         setError('網路連線異常，請確認網路後重試');
       } else {
-        setError('連線失敗，可能是 Vercel 免費方案逾時（60s 上限）。請改用 Haiku 或升級 Vercel Pro。');
+        setError('連線失敗，請稍後重試或改用較小的 PDF。');
       }
       setIsAnalyzing(false);
       setProgress(0);
+    } finally {
+      clearInterval(progressInterval);
+      window.clearTimeout(requestTimeout);
+      if (abortControllerRef.current === controller) abortControllerRef.current = null;
     }
   };
 
@@ -188,7 +202,7 @@ export default function HomePage() {
         </div>
         <h1 className="text-4xl font-bold text-gray-900 mb-3">財報深度分析工具</h1>
         <p className="text-gray-500 text-lg max-w-xl mx-auto">
-          上傳年報或季報 PDF，AI 自動計算 24+ 財務比率、偵測紅旗警訊，並提供投資與授信決策建議
+          上傳年報或季報 PDF，由 AI 擷取來源數字、程式計算財務比率，並提供可追溯的投資與授信情境
         </p>
       </div>
 
@@ -249,7 +263,7 @@ export default function HomePage() {
           {/* Model Selector */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">選擇分析模型</label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {MODELS.map((m) => {
                 const cost = file ? estimateCost(file.size / 1024 / 1024, m.inputPrice, m.outputPrice) : null;
                 const selected = model === m.id;
@@ -279,10 +293,10 @@ export default function HomePage() {
             </div>
             {file && (
               <p className="text-xs text-gray-400 mt-1.5">
-                預估費用依 PDF 大小（{(file.size / 1024 / 1024).toFixed(1)} MB）估算，實際可能有差異
+                費用依檔案大小粗估（{(file.size / 1024 / 1024).toFixed(1)} MB），圖片與表格密度可能造成顯著差異
               </p>
             )}
-            {file && model === 'claude-haiku-4-5-20251001' && file.size > 1.5 * 1024 * 1024 && (
+            {file && model === 'claude-haiku-4-5-20251001' && file.size > 4.5 * 1024 * 1024 && (
               <p className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-1.5">
                 ⚠ 此 PDF 較大，可能超出 Haiku 的 200K token 上限而失敗。建議改用 Sonnet。
               </p>
@@ -293,7 +307,7 @@ export default function HomePage() {
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">
               Claude API Key
-              <a href="https://console.anthropic.com/" target="_blank" rel="noopener noreferrer"
+              <a href="https://platform.claude.com/" target="_blank" rel="noopener noreferrer"
                 className="ml-2 text-blue-500 hover:text-blue-700 font-normal text-xs">
                 還沒有？點此申請 →
               </a>
@@ -306,7 +320,7 @@ export default function HomePage() {
               disabled={isAnalyzing}
               className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:bg-gray-50 disabled:text-gray-400 font-mono"
             />
-            <p className="text-xs text-gray-400 mt-1">API Key 僅在本次請求中使用，不會儲存在伺服器上</p>
+            <p className="text-xs text-gray-400 mt-1">API Key 不會儲存；PDF 與 Key 會經本站伺服器送至 Anthropic API 進行分析</p>
           </div>
 
           {/* Error */}
@@ -329,7 +343,7 @@ export default function HomePage() {
               <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
                 <div className="h-full bg-blue-500 rounded-full transition-all duration-500" style={{ width: `${progress}%` }} />
               </div>
-              <p className="text-xs text-gray-400 mt-1.5 text-center">通常需要 30–60 秒，請耐心等候</p>
+              <p className="text-xs text-gray-400 mt-1.5 text-center">進度為概略估算，通常需要 30–120 秒</p>
             </div>
           )}
 
@@ -345,11 +359,11 @@ export default function HomePage() {
       </div>
 
       {/* Features */}
-      <div className="grid grid-cols-3 gap-4 mt-10 max-w-xl w-full">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-10 max-w-xl w-full">
         {[
           { icon: '📊', title: '24+ 財務比率', desc: '獲利、槓桿、效率、現金流全覆蓋' },
           { icon: '🚩', title: '紅旗偵測', desc: '自動找出盈餘管理與流動性風險' },
-          { icon: '💡', title: '決策建議', desc: '投資買入/授信/併購三種情境分析' },
+          { icon: '💡', title: '決策建議', desc: '投資與授信兩種情境分析' },
         ].map((f) => (
           <div key={f.title} className="bg-white rounded-xl border border-gray-100 p-4 text-center">
             <div className="text-2xl mb-2">{f.icon}</div>

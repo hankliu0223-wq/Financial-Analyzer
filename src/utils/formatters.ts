@@ -16,22 +16,28 @@ export function formatNumber(value: number | null, decimals = 0): string {
   });
 }
 
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+export function sanitizeFilename(value: string): string {
+  const cleaned = value
+    .normalize('NFKC')
+    .replace(/[\\/:*?"<>|\u0000-\u001F]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100);
+  return cleaned || '財報分析';
+}
+
 export function formatDays(value: number | null): string {
   if (value === null || value === undefined) return 'N/A';
   return `${Math.round(value)} 天`;
-}
-
-export function getRatioColor(value: number | null, thresholds: { good: number; bad: number }, higherIsBetter = true): string {
-  if (value === null) return 'text-gray-400';
-  if (higherIsBetter) {
-    if (value >= thresholds.good) return 'text-emerald-600';
-    if (value <= thresholds.bad) return 'text-red-600';
-    return 'text-yellow-600';
-  } else {
-    if (value <= thresholds.good) return 'text-emerald-600';
-    if (value >= thresholds.bad) return 'text-red-600';
-    return 'text-yellow-600';
-  }
 }
 
 export function severityColor(severity: 'high' | 'medium' | 'low'): string {
@@ -74,6 +80,7 @@ export function riskLevelLabel(level: string): string {
     case 'medium': return '中風險';
     case 'high': return '高風險';
     case 'very-high': return '極高風險';
+    case 'unknown': return '資料不足';
     default: return '不確定';
   }
 }
